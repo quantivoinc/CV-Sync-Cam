@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CV Sync Cam</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+    <string name="save_pair">Save pair</string>
+    <string name="mode_logical">Logical camera sync</string>
+    <string name="left">CV Left</string>
+    <string name="right">CV Right</string>
+</resources>
