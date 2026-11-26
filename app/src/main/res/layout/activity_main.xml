@@ -76,13 +76,5 @@
             android:layout_marginStart="8dp"
             android:enabled="false"
             android:text="@string/save_pair" />
-        <Switch
-            android:id="@+id/sw_logical"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="16dp"
-            android:checked="true"
-            android:text="@string/mode_logical"
-            android:textColor="#FFFFFF" />
     </LinearLayout>
 </LinearLayout>

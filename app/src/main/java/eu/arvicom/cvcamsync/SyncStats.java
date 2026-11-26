@@ -8,9 +8,8 @@ import java.util.Iterator;
 /**
  * Pairs left/right SENSOR_TIMESTAMPs (start of exposure, ns) and tracks skew.
  *
- * Works for both modes: in logical mode both timestamps of a frame arrive in
- * the same TotalCaptureResult; in dual-open mode they arrive from two sessions
- * and are paired by nearest timestamp within MATCH_WINDOW_NS.
+ * Both timestamps of a frame arrive in the same logical TotalCaptureResult and
+ * are paired by nearest timestamp within MATCH_WINDOW_NS.
  */
 final class SyncStats {
     static final String TAG = "CVSYNC";
