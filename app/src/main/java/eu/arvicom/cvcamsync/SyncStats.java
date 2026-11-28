@@ -6,18 +6,23 @@ import java.util.ArrayDeque;
 import java.util.Iterator;
 
 /**
- * Pairs left/right SENSOR_TIMESTAMPs (start of exposure, ns) and tracks skew.
+ * Pairs left/right sensor timestamps (start of exposure, ns) and tracks skew.
  *
- * Both timestamps of a frame arrive in the same logical TotalCaptureResult and
- * are paired by nearest timestamp within MATCH_WINDOW_NS.
+ * Fed with Image.getTimestamp() of each physical stream (the two streams arrive
+ * independently and with different pipeline latency), paired by nearest timestamp
+ * within MATCH_WINDOW_NS.
  */
 final class SyncStats {
     static final String TAG = "CVSYNC";
     static final int LEFT = 0;
     static final int RIGHT = 1;
 
-    /** Frames further apart than this are not the same FSIN trigger (30 Hz -> 33 ms). */
-    private static final long MATCH_WINDOW_NS = 10_000_000L;
+    /**
+     * Max |L-R| for two frames to count as the same FSIN trigger. Must stay well below
+     * half the trigger period (60 Hz -> 8.3 ms), otherwise neighbouring frames get paired.
+     * Also used by MainActivity for preview / save pairing.
+     */
+    static final long MATCH_WINDOW_NS = 2_000_000L;
     private static final int QUEUE_DEPTH = 8;
 
     @SuppressWarnings("unchecked")
@@ -86,9 +91,6 @@ final class SyncStats {
             mLastSkewNs = skew;
             mSumAbsSkewNs += Math.abs(skew);
             mMaxAbsSkewNs = Math.max(mMaxAbsSkewNs, Math.abs(skew));
-            Log.i(TAG, "pair=" + mPairs + " frame=" + frameNumber
-                    + " L=" + left + " R=" + right
-                    + " skew_us=" + String.format("%.1f", skew / 1000.0));
         } else {
             mPending[cam].addLast(ts);
             while (mPending[cam].size() > QUEUE_DEPTH) {
