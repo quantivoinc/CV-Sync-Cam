@@ -50,29 +50,14 @@ import java.util.concurrent.Executors;
 /**
  * Opens the hardware frame-synced CV stereo pair and measures L/R sync.
  *
- * Uses the logical camera LogicalCV (public id "5") with one YUV stream per
- * physical camera in a single session. The physical ids are hidden ids
- * assigned by the HAL (halliday.xml: 0xF100013 = CVLeft, 0xF100014 = CVRight,
- * i.e. "252706835" / "252706836") and are read from the logical camera at
- * runtime, never hard-coded.
- *
  * logcat tag: CVSYNC
  */
 public class MainActivity extends Activity {
     private static final String TAG = SyncStats.TAG;
 
-    private static final String PREFERRED_LOGICAL_ID = "5";   // LogicalCV in halliday.xml
+    private static final String PREFERRED_LOGICAL_ID = "5";
     private static final int MAX_PROBE_ID = 16;
-    /**
-     * AE fps range requested from CamX. In FSIN trigger mode this is NOT the output frame
-     * rate (that is qcom,fsin-rate-hz / cam_fsin_gen rate_hz). CamX must keep the frame
-     * length (VTS) at its minimum (1064 lines, 16.7 ms); a lower fps makes CamX stretch VTS
-     * and the sensor then misses triggers (e.g. [30,30] at FSIN 60 Hz -> only 20 fps).
-     *
-     * The logical camera only advertises ranges up to 30, so the range is forced instead of
-     * picked from the advertised list. CamX clamps it to the sensor mode max (60). Same
-     * value as the OpenCamera test app (HIGH_FPS_RANGE), verified 60.0 fps on cameras 3/4/5.
-     */
+
     private static final Range<Integer> FORCED_AE_FPS_RANGE = new Range<>(120, 120);
     private static final int TARGET_FPS = 60;
     private static final int MAX_WIDTH = 1280;
@@ -106,7 +91,6 @@ public class MainActivity extends Activity {
     private final long[] mFrameCount = new long[2];
 
     // Timestamp-matched preview (camera thread)
-    /** Drop a half-built preview pair if the other side is this far behind (3 frames @60). */
     private static final long PREVIEW_GIVE_UP_NS = 50_000_000L;
     private long mLastUiNs;
     private long mPreviewRefTs = -1;
@@ -115,8 +99,8 @@ public class MainActivity extends Activity {
     private volatile String mPreviewInfo = "";
 
     // Timestamp-matched "Save pair" (camera thread)
-    private static final int SAVE_RING_DEPTH = 6;          // ~100 ms of frames per side
-    private static final int SAVE_TIMEOUT_FRAMES = 240;    // ~2 s of L+R frames at 60 Hz
+    private static final int SAVE_RING_DEPTH = 6;
+    private static final int SAVE_TIMEOUT_FRAMES = 240;
     @SuppressWarnings("unchecked")
     private final ArrayDeque<LumaFrame>[] mSaveRing = new ArrayDeque[] {
             new ArrayDeque<LumaFrame>(), new ArrayDeque<LumaFrame>() };
@@ -393,17 +377,26 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Capture results are only logged. Sync statistics use Image.getTimestamp() of the two
-     * physical streams (see onImage) because the LogicalCV HAL currently does not deliver
-     * capture results; feeding both would count every frame twice.
+     * Sync statistics source: SENSOR_TIMESTAMP of the two physical results (start of exposure of
+     * each sensor). The HAL sends one logical result per frame carrying both physical results.
+     *
+     * Image.getTimestamp() can't be used for this: the framework stamps both images of a logical
+     * frame with the same (primary camera's) shutter timestamp, so it would always show 0 skew.
      */
     private void onResult(TotalCaptureResult result) {
+        long frame = result.getFrameNumber();
         Map<String, CaptureResult> phys = result.getPhysicalCameraResults();
         CaptureResult l = phys.get(mPhysIds[0]);
         CaptureResult r = phys.get(mPhysIds[1]);
-        Log.v(TAG, "result frame=" + result.getFrameNumber()
-                + " L=" + (l != null ? l.get(CaptureResult.SENSOR_TIMESTAMP) : null)
-                + " R=" + (r != null ? r.get(CaptureResult.SENSOR_TIMESTAMP) : null));
+        Long tsL = l != null ? l.get(CaptureResult.SENSOR_TIMESTAMP) : null;
+        Long tsR = r != null ? r.get(CaptureResult.SENSOR_TIMESTAMP) : null;
+        // Log.v(TAG, "result frame=" + frame + " L=" + tsL + " R=" + tsR);
+        if (tsL != null) {
+            mStats.onTimestamp(SyncStats.LEFT, tsL, frame);
+        }
+        if (tsR != null) {
+            mStats.onTimestamp(SyncStats.RIGHT, tsR, frame);
+        }
     }
 
     private Range<Integer> pickFpsRange(String cameraId) throws CameraAccessException {
@@ -435,8 +428,6 @@ public class MainActivity extends Activity {
             map = mManager.getCameraCharacteristics(physId)
                     .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
         } catch (IllegalArgumentException e) {
-            // Unknown physical id, or the HAL publishes a vendor-only format (e.g. Raw8 0x123)
-            // that the framework refuses to put into a StreamConfigurationMap.
             Log.w(TAG, "Physical camera " + physId + " stream map unusable (" + e.getMessage()
                     + "), using logical camera's");
             map = fallback.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
@@ -466,11 +457,6 @@ public class MainActivity extends Activity {
     /**
      * Called on the camera thread for every frame of either physical stream.
      *
-     * The two streams are processed by separate pipelines and arrive with different
-     * latency, so "latest left" and "latest right" are usually NOT the same FSIN trigger
-     * (they differ by whole 16.7 ms frames). Preview and Save pair therefore match frames
-     * by sensor timestamp (|L-R| <= MATCH_WINDOW_NS) instead of taking the latest/next one.
-     * Every frame is consumed (acquireNextImage) so no timestamp is skipped.
      */
     private void onImage(int idx, ImageReader reader) {
         Image img = reader.acquireNextImage();
@@ -479,7 +465,7 @@ public class MainActivity extends Activity {
         }
         try {
             long ts = img.getTimestamp();
-            mStats.onTimestamp(idx, ts, ++mFrameCount[idx]);
+            ++mFrameCount[idx];
             if (mSavePending) {
                 handleSave(idx, img, ts);
             }
@@ -609,10 +595,6 @@ public class MainActivity extends Activity {
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
-    /**
-     * Copies the full-resolution Y plane into a tightly packed w*h array (removes row padding).
-     * This is the only save work done on the camera thread: a ~1.3 MB copy, about 1 ms.
-     */
     private static byte[] copyLuma(Image img) {
         Image.Plane y = img.getPlanes()[0];
         ByteBuffer buf = y.getBuffer();
@@ -640,10 +622,6 @@ public class MainActivity extends Activity {
         return out;
     }
 
-    /**
-     * Writes files/cv_<L|R>_<sensorTimestampNs>.pgm (raw, lossless) and .png (viewable on the
-     * phone). Runs on the low-priority save thread, never on the camera thread.
-     */
     private void writeLumaFiles(int idx, int w, int h, long ts, byte[] luma) {
         File dir = getExternalFilesDir(null);
         String base = "cv_" + (idx == 0 ? "L" : "R") + "_" + ts;

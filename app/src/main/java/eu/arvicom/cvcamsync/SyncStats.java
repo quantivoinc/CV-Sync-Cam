@@ -8,20 +8,12 @@ import java.util.Iterator;
 /**
  * Pairs left/right sensor timestamps (start of exposure, ns) and tracks skew.
  *
- * Fed with Image.getTimestamp() of each physical stream (the two streams arrive
- * independently and with different pipeline latency), paired by nearest timestamp
- * within MATCH_WINDOW_NS.
  */
 final class SyncStats {
     static final String TAG = "CVSYNC";
     static final int LEFT = 0;
     static final int RIGHT = 1;
 
-    /**
-     * Max |L-R| for two frames to count as the same FSIN trigger. Must stay well below
-     * half the trigger period (60 Hz -> 8.3 ms), otherwise neighbouring frames get paired.
-     * Also used by MainActivity for preview / save pairing.
-     */
     static final long MATCH_WINDOW_NS = 2_000_000L;
     private static final int QUEUE_DEPTH = 8;
 
@@ -73,7 +65,6 @@ final class SyncStats {
         }
 
         if (best != null && bestDiff <= MATCH_WINDOW_NS) {
-            // Drop everything older than the match on the other side: unmatched frames.
             Iterator<Long> it = mPending[other].iterator();
             while (it.hasNext()) {
                 long t = it.next();
@@ -91,6 +82,9 @@ final class SyncStats {
             mLastSkewNs = skew;
             mSumAbsSkewNs += Math.abs(skew);
             mMaxAbsSkewNs = Math.max(mMaxAbsSkewNs, Math.abs(skew));
+            // Log.i(TAG, "pair=" + mPairs + " frame=" + frameNumber
+            //         + " L=" + left + " R=" + right
+            //         + " skew_us=" + String.format("%.1f", skew / 1000.0));
         } else {
             mPending[cam].addLast(ts);
             while (mPending[cam].size() > QUEUE_DEPTH) {
@@ -118,7 +112,7 @@ final class SyncStats {
         double avg = mPairs > 0 ? mSumAbsSkewNs / mPairs / 1000.0 : 0;
         return String.format(
                 "frames L=%d R=%d  fps L=%.1f R=%.1f  pairs=%d unmatched=%d%n"
-                        + "skew(L-R) last=%.1f us  avg|.|=%.1f us  max|.|=%.1f us",
+                + "skew(L-R) last=%.1f us  avg|.|=%.1f us  max|.|=%.1f us",
                 mFrames[LEFT], mFrames[RIGHT], mFps[LEFT], mFps[RIGHT], mPairs, mUnmatched,
                 mLastSkewNs / 1000.0, avg, mMaxAbsSkewNs / 1000.0);
     }
